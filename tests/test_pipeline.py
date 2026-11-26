@@ -455,3 +455,47 @@ def test_engine_start_stop_toggle_and_hotkey_only_while_running(tmp_path):
     asyncio.run(scenario())
     assert fake.answers == 0
     assert len([1 for name, _ in sink.events if name == "protocol_saved"]) == 1  # 2nd session was empty
+
+
+def test_practice_mode_uses_practice_prompt_and_model_without_second_stage(tmp_path):
+    captured = {}
+    a = Assistant(AppConfig(), "Stellenanzeige: Data Engineer", client=object())
+
+    async def fake_stream(model, effort, max_tokens, system, user):
+        captured.update(model=model, effort=effort, system=system)
+        yield "FRAGE: Was ist ein Index?\n**Musterantwort**\nEin Index ..."
+        yield AnswerStats(model, 2.0, 4.0, 1, 0, 1)
+
+    a._stream = fake_stream
+
+    async def card():
+        return [i async for i in a.stream_card("", "Gegenüber: Was ist ein Index?", [])]
+
+    asyncio.run(card())
+    assert captured["model"] == "claude-haiku-5-5" and "job interview" not in captured["system"][0]["text"]
+    a.mode = "practice"
+    items = asyncio.run(card())
+    assert captured["model"] == "claude-opus-5-5" and captured["effort"] == "medium"
+    assert "job interview" in captured["system"][0]["text"] and "Data Engineer" in captured["system"][-1]["text"]
+    assert items[0] == CardHeader("question", "Was ist ein Index?")
+
+    class PracticeFake(FakeAssistant):
+        mode = "practice"
+
+    fake, sink = run_sim(tmp_path, "them: Was ist der Unterschied zwischen Liste und Tupel?\npause 0.2\n", assistant=PracticeFake())
+    assert fake.deepened == []  # one thorough card, no second stage
+
+
+def test_practice_summary_prompt_is_used_in_practice_mode():
+    a = Assistant(AppConfig(), "", client=object())
+    seen = {}
+
+    async def fake_stream(model, effort, max_tokens, system, user):
+        seen["system"] = system[0]["text"]
+        yield "### Überblick\nok"
+        yield AnswerStats(model, 1.0, 2.0, 1, 0, 1)
+
+    a._stream = fake_stream
+    a.mode = "practice"
+    asyncio.run(a.summarize("Gegenüber: Frage"))
+    assert "Themen zum Nacharbeiten" in seen["system"]

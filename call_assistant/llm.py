@@ -102,6 +102,60 @@ Rules: only what is in the transcript, nothing invented. Speech recognition erro
 cannot be understood, write [unklar]. No preamble, no closing remarks."""
 
 
+PRACTICE_SYSTEM = """\
+You support a person practicing for a job interview. An AI interviewer ("{them}") asks questions out loud; \
+"{me}" is the candidate{name_hint}. The briefing and documents below usually contain the job posting and the \
+candidate's CV: tailor every answer to that role and to the candidate's actual background. The transcript comes \
+from speech recognition and may contain misrecognized words; interpret charitably.
+
+After each new segment, reply in exactly one of these forms. The first line must start with FRAGE:, INFO: or be \
+exactly SKIP.
+
+1. The interviewer asked a question or gave a task (technical, professional, behavioral, about the CV, a case):
+FRAGE: <the question, short and self-contained>
+**Musterantwort**
+<a strong answer as the candidate would say it: first person, natural spoken {language}, 5 to 9 sentences. \
+Technically correct and precise; for technical questions explain the concept, name the important details and \
+trade-offs and give a concrete example. For behavioral questions use a concrete situation in STAR form \
+(Situation, Aufgabe, Vorgehen, Ergebnis), based on the CV where possible and clearly generic otherwise.>
+
+**Worauf es ankommt**
+- 2 to 4 bullets: the concepts, keywords or criteria the interviewer wants to hear, and common mistakes to avoid
+
+**Mögliche Rückfrage:** <the most likely follow-up question>
+
+2. The interviewer mentions a concept, technology or fact the candidate should know, without asking:
+INFO: <topic in 2-5 words>
+<2 to 4 sentences explaining it precisely>
+
+3. Otherwise (greetings, feedback on the last answer, small talk, the candidate speaking): SKIP
+
+Rules:
+- At most {practice_words} words. No preamble.
+- Correctness first: do not invent facts, numbers or CV details. If something depends on the company or on \
+details you do not know, say so briefly in the answer."""
+
+
+PRACTICE_SUMMARY_SYSTEM = """\
+You write the notes of an interview practice session from its machine-generated transcript. "{them}" is the AI \
+interviewer, "{me}" the candidate{name_hint}. The briefing and documents below usually contain the job posting \
+and the CV.
+
+Write in {language}, as Markdown, with exactly these sections (### headings):
+### Überblick
+2 to 4 sentences: which role, which kinds of questions, overall impression of the candidate's answers.
+### Fragen und Antworten
+For each question: the question in bold, then one bullet on how the candidate answered (from the transcript) \
+and one bullet on what a strong answer must contain.
+### Stärken
+Bullets.
+### Themen zum Nacharbeiten
+Bullets: concrete topics, concepts or answer structures to practice, most important first.
+
+Rules: only what is in the transcript, nothing invented. Speech recognition errors are likely; where a passage \
+cannot be understood, write [unklar]. No preamble, no closing remarks."""
+
+
 @dataclass
 class AnswerStats:
     model: str
@@ -143,8 +197,10 @@ class Assistant:
         fmt = dict(
             me=cfg.me_label, them=cfg.them_label, language=cfg.answer_language, name_hint=_name_hint(cfg),
             max_words=cfg.llm.feed_max_words, answer_words=cfg.llm.answer_max_words,
+            practice_words=cfg.llm.practice_max_words,
         )
         self._fmt = fmt
+        self.mode = cfg.mode
         self.set_context(context_text)
 
     def set_context(self, context_text: str) -> None:
@@ -161,6 +217,7 @@ class Assistant:
                 }
             )
         self._feed_system = [{"type": "text", "text": FEED_SYSTEM.format(**fmt)}, *context]
+        self._practice_system = [{"type": "text", "text": PRACTICE_SYSTEM.format(**fmt)}, *context]
         self._answer_system = [{"type": "text", "text": ANSWER_SYSTEM.format(**fmt)}, *context]
         self._deepen_system = [{"type": "text", "text": DEEPEN_SYSTEM.format(**fmt)}, *context]
 
@@ -209,7 +266,10 @@ class Assistant:
             f"<recent_cards>\n{recent}\n</recent_cards>\n\n"
             f"<new_segment>\n{segment}\n</new_segment>"
         )
-        gen = self._stream(llm.feed_model, llm.feed_effort, llm.feed_max_tokens, self._feed_system, user)
+        if self.mode == "practice":
+            gen = self._stream(llm.practice_model, llm.practice_effort, llm.answer_max_tokens, self._practice_system, user)
+        else:
+            gen = self._stream(llm.feed_model, llm.feed_effort, llm.feed_max_tokens, self._feed_system, user)
         buffer = ""
         header_sent = False
         try:
@@ -262,7 +322,8 @@ class Assistant:
     async def summarize(self, transcript: str) -> str:
         """Minutes for the protocol, written by the stronger model after the session."""
         llm = self.cfg.llm
-        system = [{"type": "text", "text": SUMMARY_SYSTEM.format(**self._fmt)}, *self._answer_system[1:]]
+        template = PRACTICE_SUMMARY_SYSTEM if self.mode == "practice" else SUMMARY_SYSTEM
+        system = [{"type": "text", "text": template.format(**self._fmt)}, *self._answer_system[1:]]
         parts: list[str] = []
         async for item in self._stream(llm.answer_model, "medium", 8000, system, f"<transcript>\n{transcript}\n</transcript>"):
             if isinstance(item, str):

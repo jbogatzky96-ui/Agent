@@ -1,5 +1,6 @@
 # Copy to config.toml and adjust. Every key is optional; missing keys use the defaults shown here.
 
+mode = "meeting"            # "meeting" = live help in calls, "practice" = interview practice (also switchable in the window)
 answer_language = "Deutsch"
 my_name = ""              # your name, helps detect questions addressed to you
 me_label = "Ich"
@@ -43,6 +44,10 @@ answer_model = "claude-opus-5-5"
 answer_effort = "low"             # hotkey: low = fastest; medium/high = more thorough but slower
 answer_max_tokens = 4000
 answer_max_words = 220
+# Interview practice: an external AI asks, every question gets one thorough card
+practice_model = "claude-opus-5-5"
+practice_effort = "medium"        # "high" = even better answers, a few seconds slower
+practice_max_words = 280
 answer_transcript_chars = 60000
 use_refusal_fallback = true
 

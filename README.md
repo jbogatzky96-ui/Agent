@@ -34,6 +34,10 @@ xcopy /E /I context.example context
 
 API keys: [console.anthropic.com](https://console.anthropic.com) and [console.deepgram.com](https://console.deepgram.com).
 
+## Interview practice mode
+
+Select **Interview-Übung** next to the Start button (or `--mode practice`). Add the job posting and your CV via **Kontext**, let another AI ask interview questions out loud (for example ChatGPT in voice mode, played through your headset) and press **▶ Start**. For every question a card appears with a model answer tailored to the role and your CV (Claude Opus 5.5, `practice_effort = "medium"`; `"high"` for even better answers), the points the interviewer wants to hear, and the likely follow-up question. After **■ Stopp** the protocol contains an overview, every question with how you answered and what a strong answer needs, your strengths and the topics to work on.
+
 ## Before a call: give it context
 
 Easiest way: click **Kontext** at the top of the window. Paste the outline (Gliederung), agenda or notes into the text field and add documents with "Dateien hinzufügen" or by dragging them onto the window. Changes apply immediately, also during a call. The assistant uses an outline to understand which point is being discussed.

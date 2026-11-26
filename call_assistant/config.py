@@ -47,6 +47,10 @@ class LLMConfig:
     answer_effort: str = "low"
     answer_max_tokens: int = 4000
     answer_max_words: int = 220
+    # Interview practice: one thorough card per question, no second stage, latency matters less.
+    practice_model: str = "claude-opus-5-5"
+    practice_effort: str = "medium"
+    practice_max_words: int = 280
     answer_transcript_chars: int = 60000
     use_refusal_fallback: bool = True
 
@@ -64,6 +68,7 @@ class UIConfig:
 
 @dataclass
 class AppConfig:
+    mode: str = "meeting"  # "meeting" (live help in calls) or "practice" (interview practice with model answers)
     answer_language: str = "Deutsch"
     my_name: str = ""
     me_label: str = "Ich"

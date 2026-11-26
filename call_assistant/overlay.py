@@ -1,6 +1,7 @@
 """Always-on-top overlay window (PyQt6). The engine runs in another thread and talks to it via Qt signals."""
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from pathlib import Path
 from html import escape
@@ -11,6 +12,7 @@ from PyQt6.QtCore import QObject, Qt, QUrl, pyqtSignal
 from PyQt6.QtGui import QDesktopServices, QFont
 from PyQt6.QtWidgets import (
     QApplication,
+    QComboBox,
     QDialog,
     QFileDialog,
     QFrame,
@@ -55,6 +57,9 @@ QPushButton#jump { background: #58a6ff; color: #0d1117; border: none; border-rad
                    font-weight: 600; }
 QPushButton#ctx { background: rgba(255,255,255,18); color: #e6edf3; border: none; border-radius: 6px; padding: 3px 9px; }
 QPushButton#ctx:hover { background: rgba(255,255,255,32); }
+QComboBox { background: rgba(255,255,255,18); color: #e6edf3; border: none; border-radius: 6px; padding: 3px 8px; }
+QComboBox:disabled { color: #8b949e; }
+QComboBox QAbstractItemView { background: #16181d; color: #e6edf3; selection-background-color: #30363d; }
 QScrollBar:vertical { background: transparent; width: 8px; }
 QScrollBar::handle:vertical { background: rgba(255,255,255,50); border-radius: 4px; min-height: 24px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
@@ -131,7 +136,8 @@ class Card(QFrame):
 
     def append(self, text: str) -> None:
         self.text += text
-        self.body.setText(self.text)
+        # Markdown joins single line breaks into one paragraph; the model means them as breaks.
+        self.body.setText(re.sub(r"(?<!\n)\n(?!\n)", "\n\n", self.text))
 
     def finish(self, stats: AnswerStats | None, error: str) -> None:
         if error:
@@ -244,12 +250,15 @@ class Overlay(QWidget):
         store: ContextStore | None = None,
         on_context_changed: Callable[[], str] | None = None,
         on_start_stop: Callable[[], None] | None = None,
+        on_mode_changed: Callable[[str], None] | None = None,
+        mode: str = "meeting",
     ) -> None:
         super().__init__()
         self.cfg = cfg
         self.store = store
         self.on_context_changed = on_context_changed
         self.on_start_stop = on_start_stop
+        self.on_mode_changed = on_mode_changed
         self._session_state = "idle"
         self._quit_when_idle = False
         self._protocol_path: str | None = None
@@ -287,6 +296,15 @@ class Overlay(QWidget):
         header.addWidget(self.dot)
         header.addWidget(self.title)
         header.addWidget(self.state_label, 1)
+        self.mode_box = QComboBox()
+        self.mode_box.addItem("Meeting", "meeting")
+        self.mode_box.addItem("Interview-Übung", "practice")
+        self.mode_box.setToolTip("Meeting: schnelle Live-Hilfe im Gespräch\n"
+                                 "Interview-Übung: eine KI fragt, du bekommst zu jeder Frage eine ausführliche Musterantwort")
+        self.mode_box.setCurrentIndex(max(0, self.mode_box.findData(mode)))
+        self.mode_box.currentIndexChanged.connect(self._mode_selected)
+        self.mode_box.setVisible(on_mode_changed is not None)
+        header.addWidget(self.mode_box)
         self.start_button = QPushButton("▶ Start", objectName="start")
         self.start_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.start_button.clicked.connect(lambda: self.on_start_stop and self.on_start_stop())
@@ -461,6 +479,13 @@ class Overlay(QWidget):
 
     # ---- session ------------------------------------------------------------------------------
 
+    def _mode_selected(self, _index: int) -> None:
+        mode = self.mode_box.currentData()
+        if self.on_mode_changed:
+            self.on_mode_changed(mode)
+        if self._session_state == "idle" and not self._cards:
+            self.on_session("idle", "Bereit")  # refresh the hint text for the selected mode
+
     def _clear(self) -> None:
         for card in self._cards.values():
             card.deleteLater()
@@ -476,9 +501,13 @@ class Overlay(QWidget):
     def on_session(self, state: str, detail: str) -> None:
         self._session_state = state
         hk_start = self.cfg.hotkey_start_stop.upper()
+        self.mode_box.setEnabled(state == "idle")  # the mode can only change between sessions
+        practice = self.mode_box.currentData() == "practice"
         if state == "running":
             self._clear()  # a new session starts with an empty feed; the last one is in its protocol
             self.empty_label.setText(
+                "Übung läuft. Zu jeder Frage der Interview-KI erscheint eine Musterantwort."
+                if practice else
                 "Aufnahme läuft. Karten erscheinen, sobald im Gespräch etwas Relevantes fällt.\n"
                 f"{self.cfg.hotkey_answer.upper()} = ausführliche Antwort jetzt."
             )
@@ -500,6 +529,10 @@ class Overlay(QWidget):
                 bar.setValue(0)
             if not self._cards:
                 self.empty_label.setText(
+                    "Interview-Übung: Stellenanzeige und Lebenslauf über „Kontext“ hinzufügen, die Interview-KI "
+                    "(z. B. ChatGPT im Sprachmodus) über die Lautsprecher fragen lassen und ▶ Start drücken. "
+                    "Zu jeder Frage erscheint eine Musterantwort, nach Stopp ein Übungsprotokoll."
+                    if practice else
                     f"Bereit, es wird nichts aufgenommen. Klicke auf ▶ Start (oder {hk_start}), "
                     "sobald das Gespräch beginnt. Stopp beendet die Aufnahme und speichert das Protokoll."
                 )

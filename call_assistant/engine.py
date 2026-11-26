@@ -362,7 +362,10 @@ class Engine:
                 elif isinstance(item, AnswerStats):
                     self.ui.card_done(card_id, item)
                     self._log_stats("Card", item)
-                    if header and header.kind == "question" and self.cfg.llm.deepen_questions and not item.refused:
+                    if (
+                        header and header.kind == "question" and self.cfg.llm.deepen_questions
+                        and getattr(self.assistant, "mode", "meeting") == "meeting" and not item.refused
+                    ):
                         self._start_deepen(card_id, header.title, "".join(body))
                 else:
                     body.append(item)
