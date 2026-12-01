@@ -59,3 +59,4 @@ height = 600
 hotkey_answer = "ctrl+alt+a"
 hotkey_toggle = "ctrl+alt+h"
 hotkey_start_stop = "ctrl+alt+s"
+hotkey_pause = "ctrl+alt+p"     # Lesepause: cards stop moving

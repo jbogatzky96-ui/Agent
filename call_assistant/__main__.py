@@ -191,6 +191,7 @@ def main() -> None:
         cfg.ui.hotkey_answer: engine.request_answer,
         cfg.ui.hotkey_toggle: sink.toggle_sig.emit,
         cfg.ui.hotkey_start_stop: engine.request_toggle,
+        cfg.ui.hotkey_pause: sink.pause_sig.emit,
     })
     thread = threading.Thread(target=run_engine, name="engine", daemon=True)
     thread.start()

@@ -76,6 +76,7 @@ class UIConfig:
     hotkey_answer: str = "ctrl+alt+a"
     hotkey_toggle: str = "ctrl+alt+h"
     hotkey_start_stop: str = "ctrl+alt+s"
+    hotkey_pause: str = "ctrl+alt+p"
 
 
 @dataclass

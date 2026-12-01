@@ -82,11 +82,12 @@ run.bat --log-file debug.log  # also write everything to a file (contains the tr
 
 The overlay shows a level bar per audio source. If the bar for "Gegenüber" stays flat while someone talks, the app is listening to the wrong output device: check the Windows default playback device or set `loopback_device` in `config.toml`. Under "Transkript" you see everything that was recognized. The terminal window logs every utterance, every card and every SKIP.
 
-The card feed scrolls like a chat: new cards appear at the bottom and the view follows them. When you scroll up to re-read something, the view stays where you are and a "↓ neue Karten" button takes you back to the latest card. The divider between cards and transcript can be dragged.
+The card feed is built for reading out loud: a new card is moved to the top of the view once, then its text grows downwards while the page stays still. Nothing scrolls on its own while the mouse is over the cards, while **⏸ Lesepause** is on (`Ctrl+Alt+P`) or after you scrolled back to an older card; new cards are announced by a "↓ neue Karten" button that takes you to the first one you have not seen. An INFO card never pulls the view away from a question or answer you are reading, and when a card above your reading position grows (the Opus second stage), the view compensates so your text does not move. The divider between cards and transcript can be dragged.
 
 | Hotkey | Action |
 |---|---|
 | `Ctrl+Alt+S` | Start / stop recording (same as the ▶ Start / ■ Stopp button) |
+| `Ctrl+Alt+P` | Lesepause: cards stop moving until you press it again |
 | `Ctrl+Alt+A` | Thorough answer now with the stronger model (the most recent open question, including a sentence still being spoken) |
 | `Ctrl+Alt+H` | Show/hide the overlay |
 

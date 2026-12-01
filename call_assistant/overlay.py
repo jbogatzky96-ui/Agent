@@ -8,7 +8,7 @@ from html import escape
 
 from typing import Callable
 
-from PyQt6.QtCore import QObject, Qt, QUrl, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QDesktopServices, QFont
 from PyQt6.QtWidgets import (
     QApplication,
@@ -79,6 +79,7 @@ class QtSink(QObject):
     session_sig = pyqtSignal(str, str)
     protocol_sig = pyqtSignal(str)
     toggle_sig = pyqtSignal()
+    pause_sig = pyqtSignal()
 
     def session(self, state: str, detail: str = "") -> None:
         self.session_sig.emit(state, detail)
@@ -132,12 +133,21 @@ class Card(QFrame):
         layout.addWidget(head)
         layout.addWidget(self.body)
         layout.addWidget(self.meta)
+        self.kind = kind
         self.text = ""
+        self._rendered = ""
 
     def append(self, text: str) -> None:
+        """Buffer text; render() draws it. The overlay renders in batches so the layout doesn't twitch per word."""
         self.text += text
+
+    def render(self) -> bool:
+        if self.text == self._rendered:
+            return False
+        self._rendered = self.text
         # Markdown joins single line breaks into one paragraph; the model means them as breaks.
         self.body.setText(re.sub(r"(?<!\n)\n(?!\n)", "\n\n", self.text))
+        return True
 
     def finish(self, stats: AnswerStats | None, error: str) -> None:
         if error:
@@ -270,8 +280,12 @@ class Overlay(QWidget):
         self._speaker_colors: dict[str, str] = {}
         self._meters: dict[str, QProgressBar] = {}
         self._cards: dict[int, Card] = {}
-        self._follow = True
+        self._follow = True  # auto-scroll to new cards while the newest card is in view
         self._unseen = 0
+        self._first_unseen: int | None = None
+        self._paused = False
+        self._programmatic = False
+        self._dirty: set[int] = set()
 
         self.setWindowTitle("Call Assistant")
         # Normal Windows frame: title bar with minimize / maximize / close, resizable at the edges,
@@ -338,6 +352,15 @@ class Overlay(QWidget):
                 settings.addWidget(QLabel(text, objectName="meta"))
                 settings.addWidget(box)
         settings.addStretch(1)
+        self.pause_button = QPushButton("⏸ Lesepause", objectName="ctx")
+        self.pause_button.setCheckable(True)
+        self.pause_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pause_button.setToolTip(
+            f"Hält die Karten an, damit du in Ruhe lesen kannst ({cfg.hotkey_pause.upper()}).\n"
+            "Neue Karten werden unten angekündigt. Solange die Maus über den Karten ist, gilt das automatisch."
+        )
+        self.pause_button.toggled.connect(self._set_paused)
+        settings.addWidget(self.pause_button)
         layout.addLayout(settings)
 
         self.meter_row = QHBoxLayout()
@@ -358,7 +381,10 @@ class Overlay(QWidget):
         self.empty_label = QLabel("", objectName="empty")
         self.empty_label.setWordWrap(True)
         self.cards_layout.addWidget(self.empty_label)
-        self.cards_layout.addStretch(1)
+        # Empty space after the last card ("scroll past end"): lets a new card be scrolled to the top of the
+        # view right away, so its text grows downwards on a still page instead of pushing the view along.
+        self._tail = QWidget()
+        self.cards_layout.addWidget(self._tail)
         self.scroll.setWidget(feed)
         feed_layout.addWidget(self.scroll, 1)
 
@@ -368,9 +394,11 @@ class Overlay(QWidget):
         self.jump.hide()
         feed_layout.addWidget(self.jump, 0, Qt.AlignmentFlag.AlignHCenter)
 
-        bar = self.scroll.verticalScrollBar()
-        bar.valueChanged.connect(self._on_scrolled)
-        bar.rangeChanged.connect(self._on_range_changed)
+        self.scroll.verticalScrollBar().valueChanged.connect(self._on_scrolled)
+        self._render_timer = QTimer(self)
+        self._render_timer.setInterval(100)  # ~10 redraws per second instead of one per streamed word
+        self._render_timer.timeout.connect(self._render_cards)
+        self._render_timer.start()
 
         # --- transcript ---
         transcript_box = QWidget()
@@ -406,26 +434,107 @@ class Overlay(QWidget):
         sink.session_sig.connect(self.on_session)
         sink.protocol_sig.connect(self.on_protocol)
         sink.toggle_sig.connect(self.toggle)
+        sink.pause_sig.connect(self.pause_button.toggle)
         self.on_session("idle", "Bereit")
         self.setAcceptDrops(store is not None)
 
     # ---- feed scrolling ------------------------------------------------------------------------
 
-    def _on_scrolled(self, value: int) -> None:
+    # Rules, so the text you are reading never moves on its own:
+    # - a new card is scrolled to once (its top to the top of the view), then the view stays put
+    #   while the card keeps growing downwards;
+    # - no automatic scrolling while you read: mouse over the cards, Lesepause on, or scrolled back;
+    # - an INFO card never pulls the view away from a question or answer you are reading;
+    # - when a card above the view grows or disappears, the scroll position is compensated.
+
+    def _reading(self) -> bool:
+        return self._paused or self.scroll.underMouse()
+
+    def _set_paused(self, paused: bool) -> None:
+        self._paused = paused
+        self.pause_button.setText("▶ Weiter" if paused else "⏸ Lesepause")
+
+    def _ordered_cards(self) -> list[Card]:
+        return [self._cards[k] for k in sorted(self._cards)]
+
+    def _update_tail(self) -> None:
+        height = self.scroll.viewport().height() if self._cards else 0
+        if self._tail.height() != height:
+            self._tail.setFixedHeight(height)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "_tail"):
+            anchor = self._anchor()
+            self._update_tail()
+            self._restore(anchor)
+
+    def _flush_layout(self) -> None:
+        # Apply pending layout changes now, so card positions and the scroll range are exact before we
+        # scroll. Qt would otherwise do this on the next event-loop pass, after a frame with the old position.
+        for _ in range(4):  # text -> card -> feed: each level posts the next layout request
+            QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest.value)
+        self.cards_layout.activate()
+        for _ in range(2):  # lets the scroll area resize its content and update the scroll range
+            QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest.value)
+
+    def _scroll_to(self, y: int) -> None:
         bar = self.scroll.verticalScrollBar()
-        self._follow = value >= bar.maximum() - 8
+        self._programmatic = True
+        bar.setValue(max(0, min(y, bar.maximum())))
+        self._programmatic = False
+
+    def _anchor(self) -> tuple[Card, int] | None:
+        top = self.scroll.verticalScrollBar().value()
+        for card in self._ordered_cards():
+            if card.y() + card.height() > top:
+                return card, card.y() - top
+        return None
+
+    def _restore(self, anchor: tuple[Card, int] | None) -> None:
+        self._flush_layout()
+        if anchor and anchor[0] in self._cards.values():
+            self._scroll_to(anchor[0].y() - anchor[1])
+
+    def _newest_in_view(self) -> bool:
+        cards = self._ordered_cards()
+        if not cards:
+            return True
+        bar = self.scroll.verticalScrollBar()
+        return cards[-1].y() < bar.value() + self.scroll.viewport().height() or bar.value() >= bar.maximum() - 8
+
+    def _on_scrolled(self, _value: int) -> None:
+        if self._programmatic:
+            return
+        self._follow = self._newest_in_view()
         if self._follow:
             self._unseen = 0
+            self._first_unseen = None
             self.jump.hide()
 
-    def _on_range_changed(self, _min: int, maximum: int) -> None:
-        if self._follow:
-            self.scroll.verticalScrollBar().setValue(maximum)
-
     def _jump_to_latest(self) -> None:
+        target = self._cards.get(self._first_unseen) if self._first_unseen else None
+        cards = self._ordered_cards()
+        target = target or (cards[-1] if cards else None)
         self._follow = True
-        bar = self.scroll.verticalScrollBar()
-        bar.setValue(bar.maximum())
+        self._unseen = 0
+        self._first_unseen = None
+        self.jump.hide()
+        if target:
+            self._flush_layout()
+            self._scroll_to(target.y() - 4)
+
+    def _render_cards(self) -> None:
+        if not self._dirty:
+            return
+        anchor = self._anchor()
+        changed = False
+        for card_id in self._dirty:
+            if card := self._cards.get(card_id):
+                changed |= card.render()
+        self._dirty.clear()
+        if changed:
+            self._restore(anchor)
 
     # ---- helpers -------------------------------------------------------------------------------
 
@@ -437,14 +546,14 @@ class Overlay(QWidget):
     def _render_transcript(self) -> None:
         bar = self.transcript_view.verticalScrollBar()
         at_bottom = bar.value() >= bar.maximum() - 4  # don't yank the view while the user scrolls back
+        position = bar.value()
         partial = [
             f'<span style="color:{self._color(s)}">{escape(s)}:</span> <i style="color:#8b949e">{escape(t)} …</i>'
             for s, t in self._partials.items()
             if t
         ]
         self.transcript_view.setHtml("<br>".join(self._lines + partial))
-        if at_bottom:
-            bar.setValue(bar.maximum())
+        bar.setValue(bar.maximum() if at_bottom else position)
 
     # ---- slots ---------------------------------------------------------------------------------
 
@@ -453,25 +562,48 @@ class Overlay(QWidget):
         self.state_label.setText(detail)
 
     def on_card_start(self, card_id: int, kind: str, title: str) -> None:
+        self._render_cards()  # draw what is pending first, so the anchor below is exact
+        anchor = self._anchor()
+        reading = self._anchor_card_in_view()
         self.empty_label.hide()
         card = Card(kind, title)
         self._cards[card_id] = card
-        self.cards_layout.insertWidget(self.cards_layout.count() - 1, card)  # before the stretch
+        self.cards_layout.insertWidget(self.cards_layout.count() - 1, card)  # before the tail space
+        card.show()  # layouts show new widgets only on the next event-loop pass; we need its size now
+        self._update_tail()
         while len(self._cards) > MAX_CARDS:
-            oldest = min(self._cards)
-            self._cards.pop(oldest).deleteLater()
-        if not self._follow:
-            self._unseen += 1
-            self.jump.setText(f"↓ {self._unseen} neue Karte{'n' if self._unseen > 1 else ''}")
-            self.jump.show()
+            oldest = self._cards.pop(min(self._cards))
+            oldest.setParent(None)
+            oldest.deleteLater()
+
+        protect = kind == "info" and reading is not None and reading.kind in ("question", "answer")
+        if self._follow and not self._reading() and not protect:
+            self._flush_layout()
+            self._scroll_to(card.y() - 4)
+            return
+        self._restore(anchor)  # keep whatever you are reading exactly where it is
+        self._unseen += 1
+        if self._first_unseen is None:
+            self._first_unseen = card_id
+        self.jump.setText(f"↓ {self._unseen} neue Karte{'n' if self._unseen > 1 else ''}")
+        self.jump.show()
+
+    def _anchor_card_in_view(self) -> Card | None:
+        anchor = self._anchor()
+        return anchor[0] if anchor else None
 
     def on_card_delta(self, card_id: int, text: str) -> None:
         if card := self._cards.get(card_id):
             card.append(text)
+            self._dirty.add(card_id)
 
     def on_card_done(self, card_id: int, stats: AnswerStats | None, error: str) -> None:
         if card := self._cards.get(card_id):
+            self._render_cards()
+            anchor = self._anchor()
             card.finish(stats, error)
+            card.render()
+            self._restore(anchor)
         if stats:
             first = f"{stats.first_token_s:.1f}s" if stats.first_token_s is not None else "–"
             self.meta_label.setText(f"Letzte Karte: {stats.model} · erste Worte nach {first}")
@@ -517,9 +649,12 @@ class Overlay(QWidget):
         self._partials.clear()
         self.transcript_view.clear()
         self._unseen = 0
+        self._first_unseen = None
+        self._dirty.clear()
         self._follow = True
         self.jump.hide()
         self.empty_label.show()
+        self._update_tail()
 
     def on_session(self, state: str, detail: str) -> None:
         self._session_state = state
