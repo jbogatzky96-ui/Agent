@@ -1,6 +1,6 @@
 # Call Assistant
 
-Listens to a video call from outside (Zoom, Teams, Meet or anything else that plays audio on your PC), transcribes it live in German and keeps a running feed of short cards in a small always-on-top window: an answer you can read out loud when someone asks something (FRAGE), background on topics, terms and numbers that come up (INFO). A hotkey gives you a thorough answer on demand (ANTWORT).
+Listens to a video call from outside (Zoom, Teams, Meet or anything else that plays audio on your PC), transcribes it live in German or English and keeps a running feed of short cards in a small always-on-top window: an answer you can read out loud when someone asks something (FRAGE), background on topics, terms and numbers that come up (INFO). A hotkey gives you a thorough answer on demand (ANTWORT).
 
 ```
 speakers (loopback) ─┐                         ┌─ live feed after every segment (Claude Haiku 5.5):
@@ -33,6 +33,15 @@ xcopy /E /I context.example context
 ```
 
 API keys: [console.anthropic.com](https://console.anthropic.com) and [console.deepgram.com](https://console.deepgram.com).
+
+## Language
+
+Choose **Sprache** in the window before you press Start (or `--language de|en|auto`, or `language` in `config.toml`):
+
+- **Deutsch** / **English**: Deepgram's single-language model, the most accurate recognition. Answers are written in that language. Pick this whenever you know the language of the call.
+- **Auto (DE+EN)**: Deepgram Nova-3 multilingual recognizes German and English, also mixed within one sentence. Each answer is written in the language the question was asked in. Slightly less accurate than a fixed language.
+
+The interface and the protocol summary stay German (`protocol_language`).
 
 ## Interview practice mode
 

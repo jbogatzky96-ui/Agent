@@ -90,6 +90,7 @@ def main() -> None:
     parser.add_argument("--simulate", type=Path, help="Replay a scripted conversation instead of live audio")
     parser.add_argument("--no-ui", action="store_true", help="Print to the terminal instead of the overlay")
     parser.add_argument("--mode", choices=["meeting", "practice"], help="meeting = live help, practice = interview practice")
+    parser.add_argument("--language", choices=["de", "en", "auto"], help="conversation language (auto = German and English mixed)")
     parser.add_argument("--list-devices", action="store_true", help="List audio devices and exit")
     parser.add_argument("--log-file", type=Path, help="Also write the log (incl. transcript) to this file")
     parser.add_argument("-v", "--verbose", action="store_true")
@@ -117,6 +118,8 @@ def main() -> None:
     cfg = load_config(args.config)
     if args.mode:
         cfg.mode = args.mode
+    if args.language:
+        cfg.language = args.language
     check_keys(cfg, simulate=args.simulate is not None)
 
     store = ContextStore(args.context or cfg.context_dir)
@@ -165,9 +168,15 @@ def main() -> None:
         assistant.mode = mode
         log.info("Mode: %s", mode)
 
+    def set_language(language: str) -> None:
+        cfg.language = language  # read by the engine when the next session connects to Deepgram
+        assistant.set_language(language)
+        log.info("Language: %s", language)
+
     overlay = Overlay(
         cfg.ui, sink, store, reload_context,
         on_start_stop=engine.request_toggle, on_mode_changed=set_mode, mode=cfg.mode,
+        on_language_changed=set_language, language=cfg.language,
     )
     overlay.set_context_summary(ContextStore.summary(context_text, len(store.files())))
 

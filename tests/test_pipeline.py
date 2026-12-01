@@ -499,3 +499,76 @@ def test_practice_summary_prompt_is_used_in_practice_mode():
     a.mode = "practice"
     asyncio.run(a.summarize("Gegenüber: Frage"))
     assert "Themen zum Nacharbeiten" in seen["system"]
+
+
+def test_language_switches_prompts_and_speech_recognition(monkeypatch):
+    import call_assistant.audio as audio
+    import call_assistant.stt as stt
+    from call_assistant.config import LANGUAGES
+
+    assert {k: v["stt"] for k, v in LANGUAGES.items()} == {"de": "de", "en": "en", "auto": "multi"}
+    a = Assistant(AppConfig(), "CV", client=object())
+    assert "natural spoken German" in a._feed_system[0]["text"] and '"(unsicher)"' in a._feed_system[0]["text"]
+    a.set_language("en")
+    feed, practice = a._feed_system[0]["text"], a._practice_system[0]["text"]
+    assert "natural spoken English" in feed and '"(uncertain)"' in feed and "unsicher" not in feed
+    assert "natural spoken English" in practice and a._feed_system[-1]["text"].endswith("CV\n</briefing_and_documents>")
+    a.set_language("auto")
+    assert "matching the language the question" in a._answer_system[0]["text"]
+
+    # The engine connects Deepgram with the language chosen for the session.
+    seen = {}
+
+    class FakeStream:
+        def __init__(self, speaker, key, dg, *args, **kwargs):
+            seen[speaker] = dg.language
+
+        async def run(self):
+            await asyncio.Event().wait()
+
+    class FakeCapture:
+        level = 0.0
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def start(self):
+            pass
+
+        def stop(self):
+            pass
+
+    class FakePyAudio:
+        class PyAudio:
+            def terminate(self):
+                pass
+
+    monkeypatch.setenv("DEEPGRAM_API_KEY", "test")
+    monkeypatch.setattr(stt, "DeepgramStream", FakeStream)
+    monkeypatch.setattr(audio, "_pyaudio", lambda: FakePyAudio)
+    monkeypatch.setattr(audio, "find_loopback", lambda pa, hint: audio.Device(0, "x", 1, 16000))
+    monkeypatch.setattr(audio, "find_mic", lambda pa, hint: audio.Device(1, "m", 1, 16000))
+    monkeypatch.setattr(audio, "AudioCapture", FakeCapture)
+
+    cfg = AppConfig()
+    cfg.language = "auto"
+
+    async def scenario():
+        engine = Engine(cfg, RecordingSink(), FakeAssistant())
+        engine.loop = asyncio.get_running_loop()
+        task = asyncio.create_task(engine._run_live())
+        await asyncio.sleep(0.05)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(scenario())
+    assert seen == {"Gegenüber": "multi", "Ich": "multi"}
+
+
+def test_invalid_language_is_rejected_and_old_language_keys_are_ignored(tmp_path):
+    p = tmp_path / "c.toml"
+    p.write_text('answer_language = "Deutsch"\n[deepgram]\nlanguage = "de"\n', encoding="utf-8")
+    assert load_config(p).language == "de"
+    p.write_text('language = "fr"\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="language must be one of"):
+        load_config(p)

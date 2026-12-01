@@ -8,6 +8,18 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
+# Conversation language: what speech recognition expects and what the answers are written in.
+LANGUAGES: dict[str, dict[str, str]] = {
+    "de": {"label": "Deutsch", "stt": "de", "answer": "German", "uncertain": '"(unsicher)"'},
+    "en": {"label": "English", "stt": "en", "answer": "English", "uncertain": '"(uncertain)"'},
+    "auto": {
+        "label": "Auto (DE+EN)",
+        "stt": "multi",  # Deepgram Nova-3 multilingual: recognizes both, also within one sentence
+        "answer": "German or English, matching the language the question or topic was spoken in",
+        "uncertain": '"(unsicher)" in German or "(uncertain)" in English answers',
+    },
+}
+
 
 @dataclass
 class AudioConfig:
@@ -69,7 +81,8 @@ class UIConfig:
 @dataclass
 class AppConfig:
     mode: str = "meeting"  # "meeting" (live help in calls) or "practice" (interview practice with model answers)
-    answer_language: str = "Deutsch"
+    language: str = "de"  # "de", "en" or "auto" (German and English mixed); also selectable in the window
+    protocol_language: str = "Deutsch"  # language of the summary in the protocol
     my_name: str = ""
     me_label: str = "Ich"
     them_label: str = "Gegenüber"
@@ -89,6 +102,7 @@ class AppConfig:
 REMOVED_KEYS = {
     "llm.detection_enabled", "llm.detector_model", "llm.detector_effort",
     "llm.detector_window_turns", "llm.min_question_words",
+    "answer_language", "deepgram.language",  # replaced by the top-level "language"
 }
 
 
@@ -118,4 +132,6 @@ def load_config(path: str | Path | None) -> AppConfig:
         return cfg
     with p.open("rb") as fh:
         _apply(cfg, tomllib.load(fh))
+    if cfg.language not in LANGUAGES:
+        raise ValueError(f"language must be one of {', '.join(LANGUAGES)}, not {cfg.language!r}")
     return cfg

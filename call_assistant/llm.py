@@ -8,7 +8,7 @@ from typing import AsyncIterator
 
 import anthropic
 
-from .config import AppConfig
+from .config import LANGUAGES, AppConfig
 
 log = logging.getLogger(__name__)
 
@@ -38,12 +38,12 @@ ask in the conversation.>
 anything: SKIP
 
 Rules:
-- Write so the user can read it out loud fluently: natural spoken {language}, first person ("ich", "wir") from the user's role, short complete sentences, no lists, no headings, no bold, no Markdown.
+- Write so the user can read it out loud fluently: natural spoken {language}, first person ("I"/"we" or "ich"/"wir") from the user's role, short complete sentences, no lists, no headings, no bold, no Markdown.
 - At most {max_words} words. No preamble, no restating the transcript.
-- Be concrete: facts, numbers, reasons, examples. Generic statements ("das hängt von verschiedenen Faktoren ab") \
+- Be concrete: facts, numbers, reasons, examples. Generic statements ("it depends on many factors") \
 are useless in a live call.
 - Prefer the briefing and documents below and their exact numbers. Mark general knowledge you are not sure about \
-with "(unsicher)". A wrong confident number in a live call is worse than none.
+with {uncertain}. A wrong confident number in a live call is worse than none.
 - When unsure whether something was a question, use FRAGE: a missed question costs the user more than an extra card."""
 
 
@@ -53,14 +53,14 @@ The user pressed a hotkey because they want a complete answer to read out loud r
 
 Write the answer the user will say, in this order: the direct answer first, then the reasoning with concrete facts, \
 numbers or an example, and if useful a short question back to the other side. 5 to 8 sentences, at most \
-{answer_words} words. Write so the user can read it out loud fluently: natural spoken {language}, first person ("ich", "wir") from the user's role, short complete sentences, no lists, no headings, no bold, no Markdown. No preamble, no restating the question.
+{answer_words} words. Write so the user can read it out loud fluently: natural spoken {language}, first person ("I"/"we" or "ich"/"wir") from the user's role, short complete sentences, no lists, no headings, no bold, no Markdown. No preamble, no restating the question.
 
 Content rules:
 - Answer the most recent open question or request from "{them}". If there is none, write what the user could \
 contribute to the current topic.
 - Base the answer on the briefing and documents below where they cover the topic, and prefer their exact numbers.
 - If the documents do not cover it and you are not confident, keep the statement cautious and mark it with \
-"(unsicher)".
+{uncertain}.
 - The transcript is machine-generated and may contain misrecognized words; interpret charitably."""
 
 
@@ -71,12 +71,12 @@ A fast assistant has already shown the user a short answer to a question from th
 Write the complete, well-founded version the user can read out loud instead of the short answer: the direct answer \
 first, then the reasoning with concrete facts and numbers, an example or comparison if it helps, the most likely \
 objection briefly addressed, and if useful a question back to the other side. 5 to 8 sentences, at most \
-{answer_words} words. Write so the user can read it out loud fluently: natural spoken {language}, first person ("ich", "wir") from the user's role, short complete sentences, no lists, no headings, no bold, no Markdown. If the short answer was wrong or misleading, simply give the correct answer \
+{answer_words} words. Write so the user can read it out loud fluently: natural spoken {language}, first person ("I"/"we" or "ich"/"wir") from the user's role, short complete sentences, no lists, no headings, no bold, no Markdown. If the short answer was wrong or misleading, simply give the correct answer \
 without commenting on the short one. No preamble.
 
 Content rules:
 - Base everything on the briefing and documents below where they cover the topic, and prefer their exact numbers.
-- Mark general knowledge you are not sure about with "(unsicher)". A wrong confident number is worse than none.
+- Mark general knowledge you are not sure about with {uncertain}. A wrong confident number is worse than none.
 - The transcript is machine-generated and may contain misrecognized words; interpret charitably."""
 
 
@@ -85,7 +85,7 @@ You write the minutes of a conversation that just ended, from its machine-genera
 you work for{name_hint}; "{them}" is everyone else. The briefing and documents below (for example an outline or \
 agenda) tell you what the conversation was about.
 
-Write in {language}, as Markdown, with exactly these sections (### headings):
+Write in {protocol_language}, as Markdown, with exactly these sections (### headings):
 ### Zusammenfassung
 3 to 6 sentences: purpose of the conversation, main results, overall tone.
 ### Besprochene Punkte
@@ -117,7 +117,7 @@ FRAGE: <the question, short and self-contained>
 <a strong answer as the candidate would say it: first person, natural spoken {language}, 5 to 9 sentences. \
 Technically correct and precise; for technical questions explain the concept, name the important details and \
 trade-offs and give a concrete example. For behavioral questions use a concrete situation in STAR form \
-(Situation, Aufgabe, Vorgehen, Ergebnis), based on the CV where possible and clearly generic otherwise.>
+(Situation, Task, Action, Result), based on the CV where possible and clearly generic otherwise.>
 
 **Worauf es ankommt**
 - 2 to 4 bullets: the concepts, keywords or criteria the interviewer wants to hear, and common mistakes to avoid
@@ -141,7 +141,7 @@ You write the notes of an interview practice session from its machine-generated 
 interviewer, "{me}" the candidate{name_hint}. The briefing and documents below usually contain the job posting \
 and the CV.
 
-Write in {language}, as Markdown, with exactly these sections (### headings):
+Write in {protocol_language}, as Markdown, with exactly these sections (### headings):
 ### Überblick
 2 to 4 sentences: which role, which kinds of questions, overall impression of the candidate's answers.
 ### Fragen und Antworten
@@ -195,16 +195,25 @@ class Assistant:
         self.cfg = cfg
         self.client = client or anthropic.AsyncAnthropic()
         fmt = dict(
-            me=cfg.me_label, them=cfg.them_label, language=cfg.answer_language, name_hint=_name_hint(cfg),
+            me=cfg.me_label, them=cfg.them_label, name_hint=_name_hint(cfg), protocol_language=cfg.protocol_language,
             max_words=cfg.llm.feed_max_words, answer_words=cfg.llm.answer_max_words,
             practice_words=cfg.llm.practice_max_words,
         )
         self._fmt = fmt
         self.mode = cfg.mode
-        self.set_context(context_text)
+        self._context_text = context_text
+        self.set_language(cfg.language)
+
+    def set_language(self, language: str) -> None:
+        """Answer language and uncertainty marker for \"de\", \"en\" or \"auto\" (between sessions)."""
+        spec = LANGUAGES[language]
+        self.language = language
+        self._fmt.update(language=spec["answer"], uncertain=spec["uncertain"])
+        self.set_context(self._context_text)
 
     def set_context(self, context_text: str) -> None:
         """Swap the briefing/documents, e.g. after the user edited them in the window during a call."""
+        self._context_text = context_text
         fmt = self._fmt
         context: list[dict] = []
         if context_text:

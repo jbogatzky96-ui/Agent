@@ -11,7 +11,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Protocol
 
-from .config import AppConfig
+from dataclasses import replace
+
+from .config import LANGUAGES, AppConfig
 from .llm import AnswerStats, Assistant, CardHeader
 from .protocol import CardRecord, SessionRecord, save_protocol
 from .transcript import Transcript, Turn
@@ -225,6 +227,8 @@ class Engine:
         pyaudio = _pyaudio()
         pa = pyaudio.PyAudio()
         captures: list[AudioCapture] = []
+        deepgram_cfg = replace(self.cfg.deepgram, language=LANGUAGES[self.cfg.language]["stt"])
+        log.info("Speech recognition language: %s", deepgram_cfg.language)
         try:
             sources = [(self.cfg.them_label, find_loopback(pa, self.cfg.audio.loopback_device))]
             if self.cfg.audio.capture_mic:
@@ -234,7 +238,7 @@ class Engine:
                 queue: asyncio.Queue = asyncio.Queue(maxsize=200)  # ~10 s at 50 ms chunks
                 capture = AudioCapture(pa, device, self.loop, queue, self.cfg.audio.chunk_ms)
                 stream = DeepgramStream(
-                    speaker, key, self.cfg.deepgram, device.sample_rate, queue,
+                    speaker, key, deepgram_cfg, device.sample_rate, queue,
                     on_utterance=self._on_utterance,
                     on_partial=self.ui.partial,
                     on_status=lambda msg: self.ui.status("listening", msg),

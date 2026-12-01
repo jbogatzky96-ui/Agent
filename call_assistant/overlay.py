@@ -29,7 +29,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from .config import UIConfig
+from .config import LANGUAGES, UIConfig
 from .context import NOTES_NAME, SUPPORTED, ContextStore
 from .llm import AnswerStats
 
@@ -252,6 +252,8 @@ class Overlay(QWidget):
         on_start_stop: Callable[[], None] | None = None,
         on_mode_changed: Callable[[str], None] | None = None,
         mode: str = "meeting",
+        on_language_changed: Callable[[str], None] | None = None,
+        language: str = "de",
     ) -> None:
         super().__init__()
         self.cfg = cfg
@@ -259,6 +261,7 @@ class Overlay(QWidget):
         self.on_context_changed = on_context_changed
         self.on_start_stop = on_start_stop
         self.on_mode_changed = on_mode_changed
+        self.on_language_changed = on_language_changed
         self._session_state = "idle"
         self._quit_when_idle = False
         self._protocol_path: str | None = None
@@ -304,7 +307,6 @@ class Overlay(QWidget):
         self.mode_box.setCurrentIndex(max(0, self.mode_box.findData(mode)))
         self.mode_box.currentIndexChanged.connect(self._mode_selected)
         self.mode_box.setVisible(on_mode_changed is not None)
-        header.addWidget(self.mode_box)
         self.start_button = QPushButton("▶ Start", objectName="start")
         self.start_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.start_button.clicked.connect(lambda: self.on_start_stop and self.on_start_stop())
@@ -316,6 +318,27 @@ class Overlay(QWidget):
         self.ctx_button.setVisible(store is not None)
         header.addWidget(self.ctx_button)
         layout.addLayout(header)
+
+        self.lang_box = QComboBox()
+        for code, spec in LANGUAGES.items():
+            self.lang_box.addItem(spec["label"], code)
+        self.lang_box.setToolTip(
+            "Sprache des Gesprächs und der Antworten.\n"
+            "Deutsch/English: genaueste Erkennung.\n"
+            "Auto: erkennt Deutsch und Englisch gemischt, antwortet in der Sprache der Frage."
+        )
+        self.lang_box.setCurrentIndex(max(0, self.lang_box.findData(language)))
+        self.lang_box.currentIndexChanged.connect(
+            lambda _i: self.on_language_changed and self.on_language_changed(self.lang_box.currentData())
+        )
+        self.lang_box.setVisible(on_language_changed is not None)
+        settings = QHBoxLayout()
+        for text, box, callback in (("Modus", self.mode_box, on_mode_changed), ("Sprache", self.lang_box, on_language_changed)):
+            if callback is not None:
+                settings.addWidget(QLabel(text, objectName="meta"))
+                settings.addWidget(box)
+        settings.addStretch(1)
+        layout.addLayout(settings)
 
         self.meter_row = QHBoxLayout()
         self.meter_row.setSpacing(8)
@@ -501,7 +524,8 @@ class Overlay(QWidget):
     def on_session(self, state: str, detail: str) -> None:
         self._session_state = state
         hk_start = self.cfg.hotkey_start_stop.upper()
-        self.mode_box.setEnabled(state == "idle")  # the mode can only change between sessions
+        self.mode_box.setEnabled(state == "idle")  # mode and language can only change between sessions
+        self.lang_box.setEnabled(state == "idle")
         practice = self.mode_box.currentData() == "practice"
         if state == "running":
             self._clear()  # a new session starts with an empty feed; the last one is in its protocol

@@ -1,7 +1,8 @@
 # Copy to config.toml and adjust. Every key is optional; missing keys use the defaults shown here.
 
 mode = "meeting"            # "meeting" = live help in calls, "practice" = interview practice (also switchable in the window)
-answer_language = "Deutsch"
+language = "de"            # "de", "en" or "auto" (German + English mixed); also selectable in the window
+protocol_language = "Deutsch"  # language of the summary in the protocol
 my_name = ""              # your name, helps detect questions addressed to you
 me_label = "Ich"
 them_label = "Gegenüber"
@@ -20,7 +21,6 @@ chunk_ms = 50
 
 [deepgram]
 model = "nova-3"
-language = "de"
 endpointing_ms = 300      # pause that ends a sentence
 utterance_end_ms = 1000
 keyterms = []             # e.g. ["EBITDA", "Müller GmbH", "SAP S/4HANA"]
